@@ -314,19 +314,19 @@ def check_secrets(repo: Repo) -> GroupResult:
 
 # (label, severity, matcher on the relative path, fix)
 JUNK_RULES = (
-    ("dependency directory (node_modules/)", "warn",
+    ("Dependency directory (node_modules/)", "warn",
      re.compile(r"(^|/)node_modules/"),
      "`git rm -r --cached node_modules` and add `node_modules/` to .gitignore; the lockfile is enough."),
-    ("virtual environment", "warn",
+    ("Virtual environment", "warn",
      re.compile(r"(^|/)(\.venv|venv|env)/(bin|lib|Lib|Scripts|pyvenv\.cfg)"),
      "`git rm -r --cached <venv-dir>` and add it to .gitignore; ship a requirements file instead."),
-    ("Python bytecode", "warn",
+    ("Python bytecode (__pycache__, *.pyc)", "warn",
      re.compile(r"(^|/)__pycache__/|\.py[co]$"),
      "`git rm -r --cached` the `__pycache__` dirs and add `__pycache__/` and `*.pyc` to .gitignore."),
-    ("OS metadata file", "warn",
+    ("OS metadata (.DS_Store, Thumbs.db)", "warn",
      re.compile(r"(^|/)(\.DS_Store|Thumbs\.db|desktop\.ini)$"),
      "`git rm --cached` them and add `.DS_Store` / `Thumbs.db` to .gitignore."),
-    ("editor settings", "info",
+    ("Editor settings (.idea/, .vscode/)", "info",
      re.compile(r"(^|/)(\.idea|\.vscode)/"),
      "Fine if shared on purpose (e.g. recommended extensions); otherwise ignore them."),
 )
@@ -345,7 +345,7 @@ def check_hygiene(repo: Repo) -> GroupResult:
         hits = [f for f in repo.files if matcher.search(f)]
         if hits:
             noun = "file" if len(hits) == 1 else "files"
-            result.findings.append(Finding("hygiene", severity, f"{len(hits)} {noun} from {label} would be published "
+            result.findings.append(Finding("hygiene", severity, f"{label}: {len(hits)} {noun} would be published "
                                            f"(e.g. `{hits[0]}`).", fix=fix))
 
     large = []

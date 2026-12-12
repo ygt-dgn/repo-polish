@@ -194,7 +194,7 @@ class HygieneTests(RepoTestCase):
         result = self.group(root, "hygiene")
         warns = [f for f in result.findings if f.severity == "warn"]
         self.assertEqual(len(warns), 3)
-        self.assertIn("2 files from dependency directory", warns[0].message)
+        self.assertIn("Dependency directory (node_modules/): 2 files", warns[0].message)
         self.assertEqual(result.points, 1)
 
     def test_editor_settings_are_info_only(self):
