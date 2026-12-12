@@ -1,0 +1,20 @@
+{
+  "name": "repo-polish",
+  "description": "Marketplace for the repo-polish skill",
+  "owner": {
+    "name": "ygt-dgn",
+    "url": "https://github.com/ygt-dgn"
+  },
+  "plugins": [
+    {
+      "name": "repo-polish",
+      "description": "Audit a repository for portfolio readiness: essentials, README quality, leaked secrets, hygiene, and trust signals, then fix what you approve.",
+      "version": "0.1.0",
+      "source": "./",
+      "author": {
+        "name": "ygt-dgn",
+        "url": "https://github.com/ygt-dgn"
+      }
+    }
+  ]
+}

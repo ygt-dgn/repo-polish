@@ -1,0 +1,13 @@
+{
+  "name": "repo-polish",
+  "description": "Audit a repository for portfolio readiness: essentials, README quality, leaked secrets, hygiene, and trust signals, then fix what you approve.",
+  "version": "0.1.0",
+  "author": {
+    "name": "ygt-dgn",
+    "url": "https://github.com/ygt-dgn"
+  },
+  "homepage": "https://github.com/ygt-dgn/repo-polish",
+  "repository": "https://github.com/ygt-dgn/repo-polish",
+  "license": "MIT",
+  "keywords": ["portfolio", "readme", "audit", "secrets", "repository", "open-source"]
+}
