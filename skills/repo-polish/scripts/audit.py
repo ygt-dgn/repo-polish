@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""repo-polish audit: score a repository's portfolio readiness.
+
+Usage:
+    python3 audit.py [REPO_PATH]
+
+Prints a Markdown report to stdout. Exit codes:
+    0  audit finished, no critical findings
+    1  audit finished, at least one critical finding
+    2  usage error (path missing or not a directory)
+
+Standard library only; Python 3.9+.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, List, Optional
+
+SEVERITIES = ("critical", "warn", "info")
+
+# Directories never descended into when the target is not a git repository.
+WALK_SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "env", "__pycache__",
+                  ".tox", ".mypy_cache", ".pytest_cache", "dist", "build", "target"}
+
+
+# --------------------------------------------------------------------------- #
+# Data model
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class Finding:
+    group: str
+    severity: str  # one of SEVERITIES
+    message: str
+    path: Optional[str] = None
+    fix: str = ""
+
+
+@dataclass
+class GroupResult:
+    key: str
+    title: str
+    max_points: int
+    points: int
+    findings: List[Finding] = field(default_factory=list)
+
+
+class Repo:
+    """The set of files that would be published, plus helpers to inspect them."""
+
+    def __init__(self, root: Path):
+        self.root = root.resolve()
+        self.is_git = _is_git_repo(self.root)
+        self.files = sorted(_git_files(self.root) if self.is_git else _walk_files(self.root))
+        self._lower = {f.lower(): f for f in self.files}
+
+    def root_file(self, *names: str) -> Optional[str]:
+        """Return the first top-level file matching one of `names` (case-insensitive)."""
+        for name in names:
+            hit = self._lower.get(name.lower())
+            if hit is not None:
+                return hit
+        return None
+
+    def read_text(self, rel: str, limit: int = 1_000_000) -> Optional[str]:
+        """Read a file as text; None if missing, too large, or binary."""
+        path = self.root / rel
+        try:
+            if path.stat().st_size > limit:
+                return None
+            data = path.read_bytes()
+        except OSError:
+            return None
+        if b"\x00" in data[:8192]:
+            return None
+        return data.decode("utf-8", errors="replace")
+
+
+def _is_git_repo(root: Path) -> bool:
+    try:
+        out = subprocess.run(["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
+                             capture_output=True, text=True, check=False)
+    except FileNotFoundError:  # git not installed
+        return False
+    return out.returncode == 0 and out.stdout.strip() == "true"
+
+
+def _git_files(root: Path) -> List[str]:
+    """Tracked files plus untracked-but-not-ignored ones: what `git add -A` would publish.
+
+    Paths are relative to `root`, which may be a subdirectory of the work tree.
+    """
+    out = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        capture_output=True, check=True)
+    names = {n for n in out.stdout.decode("utf-8", errors="replace").split("\0") if n}
+    return [n for n in names if (root / n).is_file()]
+
+
+def _walk_files(root: Path) -> List[str]:
+    files = []
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        for entry in current.iterdir():
+            if entry.is_symlink():
+                continue
+            if entry.is_dir():
+                if entry.name not in WALK_SKIP_DIRS:
+                    stack.append(entry)
+            elif entry.is_file():
+                files.append(entry.relative_to(root).as_posix())
+    return files
+
+
+# --------------------------------------------------------------------------- #
+# Check group: essentials (30 points)
+# --------------------------------------------------------------------------- #
+
+README_NAMES = ("README.md", "README.markdown", "README.rst", "README.txt", "README")
+LICENSE_NAMES = ("LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "LICENCE.md", "COPYING")
+
+
+def check_essentials(repo: Repo) -> GroupResult:
+    result = GroupResult("essentials", "Essentials", 30, 0)
+    for label, names, fix in (
+        ("README", README_NAMES,
+         "Add a README.md that says what the project is, how to install it, and how to use it."),
+        ("LICENSE", LICENSE_NAMES,
+         "Add a LICENSE file (MIT is common for portfolio work); without one, nobody may legally reuse the code."),
+        (".gitignore", (".gitignore",),
+         "Add a .gitignore for your stack so build output, dependencies, and secrets stay out of git."),
+    ):
+        if repo.root_file(*names):
+            result.points += 10
+        else:
+            result.findings.append(Finding("essentials", "warn", f"No {label} at the repository root.", fix=fix))
+    return result
+
+
+# --------------------------------------------------------------------------- #
+# Check group: README sections (25 points)
+# --------------------------------------------------------------------------- #
+
+INSTALL_HEADING = re.compile(r"install|setup|set up|getting started|quick ?start|requirements|prerequisites", re.I)
+USAGE_HEADING = re.compile(r"usage|example|how to use|demo|\brun(ning)?\b|commands|\bcli\b", re.I)
+BADGE_HINT = re.compile(r"shields\.io|badge|/workflows/.+\.svg|codecov|travis-ci|circleci", re.I)
+IMAGE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)[^)]*\)|<img\b[^>]*\bsrc=[\"']([^\"']+)|\.\. (?:image|figure):: (\S+)", re.I)
+MEDIA_EXT = re.compile(r"\.(png|jpe?g|gif|webp|svg|mp4|webm)(\?|#|$)", re.I)
+
+
+def readme_headings(text: str) -> List[str]:
+    """Extract headings from Markdown (ATX and setext) and reStructuredText."""
+    lines = text.splitlines()
+    headings = []
+    for i, line in enumerate(lines):
+        atx = re.match(r"\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$", line)
+        if atx:
+            headings.append(atx.group(1))
+            continue
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        if (line.strip() and not line.startswith((" ", "\t", "<", "!", "[", "|"))
+                and re.fullmatch(r"(=+|-+|~+|\^+)\s*", nxt) and len(nxt.strip()) >= min(3, len(line.strip()))):
+            headings.append(line.strip())
+    return headings
+
+
+def readme_description(text: str) -> Optional[str]:
+    """First prose line that is not a heading, badge, image, HTML tag, or underline."""
+    lines = text.splitlines()
+    for i, raw in enumerate(lines):
+        line = raw.strip()
+        nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
+        if (not line or line.startswith(("#", "<", "!", "[!", "|", "```", ">"))
+                or re.fullmatch(r"[=\-~^*_]{3,}", line) or re.fullmatch(r"[=\-~^]{3,}", nxt)
+                or BADGE_HINT.search(line)):
+            continue
+        if len(re.sub(r"[^A-Za-zÀ-ɏ]", "", line)) >= 25:
+            return line
+    return None
+
+
+def readme_visuals(text: str) -> List[str]:
+    """Image or video references that are not status badges."""
+    found = []
+    for match in IMAGE.finditer(text):
+        src = next(g for g in match.groups() if g)
+        if not BADGE_HINT.search(src) and (MEDIA_EXT.search(src) or "user-images" in src or "/assets/" in src):
+            found.append(src)
+    for url in re.findall(r"https?://\S+", text):
+        if MEDIA_EXT.search(url) and not BADGE_HINT.search(url) and url not in found:
+            found.append(url.rstrip(").,"))
+    return found
+
+
+def check_readme(repo: Repo) -> GroupResult:
+    result = GroupResult("readme", "README sections", 25, 0)
+    name = repo.root_file(*README_NAMES)
+    text = repo.read_text(name) if name else None
+    if not text:
+        result.findings.append(Finding("readme", "warn", "README is missing or empty, so no sections could be checked.",
+                                       path=name, fix="Write a README first; see the Essentials finding."))
+        return result
+
+    headings = readme_headings(text)
+    checks = (
+        ("title", bool(headings), "README has no title heading.",
+         "Start the README with `# Project Name`."),
+        ("description", readme_description(text) is not None,
+         "README has no one-paragraph description near the top.",
+         "Right under the title, add 1-3 sentences: what it does, for whom, and why it is interesting."),
+        ("install", any(INSTALL_HEADING.search(h) for h in headings),
+         "README has no installation / setup section.",
+         "Add an `## Installation` section with copy-pasteable commands."),
+        ("usage", any(USAGE_HEADING.search(h) for h in headings),
+         "README has no usage / examples section.",
+         "Add an `## Usage` section with a real command or code example and its output."),
+        ("visual", bool(readme_visuals(text)),
+         "README has no screenshot, GIF, or demo image (badges don't count).",
+         "Add a screenshot or short GIF near the top; reviewers skim, and visuals get read."),
+    )
+    for _key, ok, message, fix in checks:
+        if ok:
+            result.points += 5
+        else:
+            result.findings.append(Finding("readme", "warn", message, path=name, fix=fix))
+    return result
+
+
+# --------------------------------------------------------------------------- #
+# Orchestration and reporting
+# --------------------------------------------------------------------------- #
+
+CHECKS: List[Callable[[Repo], GroupResult]] = [
+    check_essentials,
+    check_readme,
+]
+
+
+def run_audit(root: Path) -> List[GroupResult]:
+    repo = Repo(root)
+    return [check(repo) for check in CHECKS]
+
+
+def total_score(results: List[GroupResult]) -> int:
+    possible = sum(r.max_points for r in results)
+    earned = sum(r.points for r in results)
+    return round(earned * 100 / possible) if possible else 0
+
+
+def grade(score: int) -> str:
+    for threshold, letter in ((90, "A"), (80, "B"), (70, "C"), (60, "D")):
+        if score >= threshold:
+            return letter
+    return "F"
+
+
+def render_report(root: Path, results: List[GroupResult]) -> str:
+    score = total_score(results)
+    lines = [f"# repo-polish report: {root.resolve().name}", "",
+             f"**Score: {score}/100 ({grade(score)})**", "",
+             "| Check | Points |", "|---|---|"]
+    lines += [f"| {r.title} | {r.points}/{r.max_points} |" for r in results]
+
+    findings = [f for r in results for f in r.findings]
+    labels = {"critical": "Critical", "warn": "Warnings", "info": "Info"}
+    for severity in SEVERITIES:
+        group = [f for f in findings if f.severity == severity]
+        if not group:
+            continue
+        lines += ["", f"## {labels[severity]}", ""]
+        for f in group:
+            where = f" `{f.path}`" if f.path else ""
+            lines.append(f"- **[{f.group}]**{where} {f.message}")
+            if f.fix:
+                lines.append(f"  - Fix: {f.fix}")
+    if not findings:
+        lines += ["", "No findings. This repository is portfolio-ready."]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Audit a repository for portfolio readiness.")
+    parser.add_argument("path", nargs="?", default=".", help="repository to audit (default: current directory)")
+    args = parser.parse_args(argv)
+
+    root = Path(args.path)
+    if not root.is_dir():
+        print(f"error: {root} is not a directory", file=sys.stderr)
+        return 2
+    results = run_audit(root)
+    sys.stdout.write(render_report(root, results))
+    return 1 if any(f.severity == "critical" for r in results for f in r.findings) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
