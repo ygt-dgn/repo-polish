@@ -45,7 +45,7 @@ git clone https://github.com/ygt-dgn/repo-polish.git
 cp -r repo-polish/skills/repo-polish ~/.claude/skills/
 ```
 
-Requires Python 3.9+ and git. No other dependencies.
+Requires Python 3.10+ and git. No other dependencies.
 
 ## Usage
 
@@ -88,7 +88,7 @@ The work is split between deterministic code and judgment:
 python3 -m unittest discover tests -v
 ```
 
-CI runs the tests on Python 3.9–3.13 and runs repo-polish against this repository itself. Any critical finding fails the build.
+CI runs the tests on Python 3.10–3.14 and runs repo-polish against this repository itself. Any critical finding fails the build.
 
 ## License
 

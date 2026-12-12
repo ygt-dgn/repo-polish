@@ -9,7 +9,7 @@ Prints a Markdown report to stdout. Exit codes:
     1  audit finished, at least one critical finding
     2  usage error (path missing or not a directory)
 
-Standard library only; Python 3.9+.
+Standard library only; Python 3.10+.
 """
 from __future__ import annotations
 

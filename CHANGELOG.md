@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- CI now tests Python 3.10–3.14. Python 3.9 is end-of-life and no longer available on GitHub's Ubuntu runners, so the minimum supported version is now 3.10.
+- CI uses `actions/checkout@v7` and `actions/setup-python@v7`, replacing the deprecated Node 20 based releases.
+
 ## [0.1.0] - 2026-12-12
 
 ### Added
