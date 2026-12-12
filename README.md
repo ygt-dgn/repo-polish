@@ -1,5 +1,95 @@
 # repo-polish
 
-A Claude Code skill that audits a repository for portfolio readiness.
+[![CI](https://github.com/ygt-dgn/repo-polish/actions/workflows/ci.yml/badge.svg)](https://github.com/ygt-dgn/repo-polish/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> Work in progress — full documentation lands with v0.1.0.
+A Claude Code skill that tells you whether a repository is ready to show the world, and fixes what you approve: missing essentials, a thin README, leaked API keys, committed junk, and missing tests or CI.
+
+![repo-polish auditing a demo repository: score 19/100 with a leaked OpenAI key flagged as critical](docs/demo.svg)
+
+## Why
+
+Before you link a repo in a CV or open-source it, a reviewer will spend about a minute on it. In that minute they look for a clear README, a license, tests, and no embarrassing mistakes like a committed `node_modules/` or a live API key. repo-polish checks all of that in seconds and gives you a prioritized fix list instead of a vague "looks fine".
+
+## What it checks
+
+| Group | Points | What it looks for |
+|---|---|---|
+| Essentials | 30 | `README`, `LICENSE`, `.gitignore` at the root |
+| README sections | 25 | Title, a short description, install steps, usage examples, a screenshot or demo (badges don't count) |
+| Secrets | 25 | Anthropic, OpenAI, AWS, GitHub, Slack, Google and Stripe keys, private key blocks, and published `.env` files. Any hit scores 0 and is **critical** |
+| Hygiene | 10 | Published `node_modules/`, virtualenvs, `__pycache__`, `.DS_Store`, and files over 5 MB |
+| Trust signals | 10 | Tests (Python, JS/TS, Go, Rust, Java, Kotlin, Swift, C#, Ruby conventions) and CI config |
+
+Scores are graded A (90+) through F (below 60).
+
+## Installation
+
+**As a plugin (recommended).** In Claude Code:
+
+```
+/plugin marketplace add ygt-dgn/repo-polish
+/plugin install repo-polish@repo-polish
+```
+
+On Claude Code 2.1.275 or later, one line does both:
+
+```
+/plugin install repo-polish --marketplace ygt-dgn/repo-polish
+```
+
+**Manually.** Copy the skill folder into your personal skills directory:
+
+```bash
+git clone https://github.com/ygt-dgn/repo-polish.git
+cp -r repo-polish/skills/repo-polish ~/.claude/skills/
+```
+
+Requires Python 3.9+ and git. No other dependencies.
+
+## Usage
+
+**In Claude Code**, open your project and ask in your own words:
+
+> Is this repo ready for my portfolio?
+
+Claude runs the audit, adds its own review of the README (is the pitch clear, do the commands match the code?), shows the score, and **stops to ask** which fixes to apply. After fixing, it re-runs the audit and shows the score before and after. It never prints a secret, and it never commits or rewrites git history unless you ask.
+
+**Standalone**, the audit script works without Claude:
+
+```bash
+python3 skills/repo-polish/scripts/audit.py path/to/repo
+```
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Audit finished with no critical findings |
+| `1` | At least one critical finding (a secret), useful as a CI gate |
+| `2` | Path missing or not a directory |
+
+For a false positive such as a test fixture, add `repo-polish: ignore` in a comment on that line.
+
+## How it works
+
+The work is split between deterministic code and judgment:
+
+- **`scripts/audit.py`** (standard library only) handles everything mechanical. In a git repo it inspects exactly what `git add -A` would publish (tracked files plus untracked files that aren't ignored), so ignored files never cause false alarms. Secret values are masked in the output (`sk-p…`).
+- **`SKILL.md`** tells Claude how to use the report. Claude reviews the README for clarity, reports first, applies only approved fixes from a playbook (for example `git rm --cached` rather than deleting files, and asking for the license holder's name instead of guessing), and handles leaked keys safely: rotate first, history rewrite only with consent.
+
+## Limitations
+
+- Secret scanning covers the current files, **not git history**. For a deep scan of past commits use a dedicated tool such as [gitleaks](https://github.com/gitleaks/gitleaks) or [trufflehog](https://github.com/trufflesecurity/trufflehog).
+- Secret detection is pattern-based. It catches the common providers, not every possible credential.
+- README section detection matches English headings.
+
+## Development
+
+```bash
+python3 -m unittest discover tests -v
+```
+
+CI runs the tests on Python 3.9–3.13 and runs repo-polish against this repository itself. Any critical finding fails the build.
+
+## License
+
+[MIT](LICENSE)

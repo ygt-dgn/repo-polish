@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="470" viewBox="0 0 820 470" role="img" aria-label="Terminal running repo-polish on a demo repository: score 19/100, grade F, with a leaked OpenAI key flagged as critical">
+  <style>
+    text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; fill: #d4d4d8; white-space: pre; }
+    .dim { fill: #8b8b94; }
+    .prompt { fill: #4ade80; }
+    .h { fill: #f4f4f5; font-weight: 700; }
+    .score { fill: #f87171; font-weight: 700; }
+    .crit { fill: #f87171; }
+    .warn { fill: #fbbf24; }
+    .ok { fill: #4ade80; }
+  </style>
+  <rect width="820" height="470" rx="10" fill="#18181b"/>
+  <rect width="820" height="34" rx="10" fill="#27272a"/>
+  <rect y="24" width="820" height="10" fill="#27272a"/>
+  <circle cx="20" cy="17" r="6" fill="#f87171"/>
+  <circle cx="40" cy="17" r="6" fill="#fbbf24"/>
+  <circle cx="60" cy="17" r="6" fill="#4ade80"/>
+  <text x="410" y="22" text-anchor="middle" class="dim">repo-polish</text>
+
+  <text x="20" y="62"><tspan class="prompt">$</tspan> python3 scripts/audit.py ~/code/weather-app</text>
+  <text x="20" y="92" class="h"># repo-polish report: weather-app</text>
+  <text x="20" y="118">Score: <tspan class="score">19/100 (F)</tspan></text>
+
+  <text x="20" y="146" class="dim">| Check           | Points |</text>
+  <text x="20" y="166">| Essentials      | <tspan class="warn">10/30</tspan>  |</text>
+  <text x="20" y="186">| README sections | <tspan class="warn"> 5/25</tspan>  |</text>
+  <text x="20" y="206">| Secrets         | <tspan class="crit"> 0/25</tspan>  |</text>
+  <text x="20" y="226">| Hygiene         | <tspan class="warn"> 4/10</tspan>  |</text>
+  <text x="20" y="246">| Trust signals   | <tspan class="warn"> 0/10</tspan>  |</text>
+
+  <text x="20" y="278" class="h crit">## Critical</text>
+  <text x="20" y="300">- [secrets] src/api.js:1 OpenAI API key found (<tspan class="crit">sk-p…</tspan>).</text>
+  <text x="20" y="320" class="dim">  Fix: revoke/rotate it now, load it from an environment variable…</text>
+
+  <text x="20" y="352" class="h warn">## Warnings</text>
+  <text x="20" y="374">- [essentials] No LICENSE at the repository root.</text>
+  <text x="20" y="394">- [readme] README has no installation / setup section.</text>
+  <text x="20" y="414">- [hygiene] Dependency directory (node_modules/): 1 file would be published</text>
+  <text x="20" y="444" class="dim">  … 7 more warnings, each with a fix</text>
+</svg>
