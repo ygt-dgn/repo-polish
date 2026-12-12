@@ -367,6 +367,37 @@ def check_hygiene(repo: Repo) -> GroupResult:
 
 
 # --------------------------------------------------------------------------- #
+# Check group: trust signals (10 points: tests 5, CI 5)
+# --------------------------------------------------------------------------- #
+
+TEST_FILE = re.compile(
+    r"(^|/)(tests?|__tests__|spec)/"
+    r"|(^|/)test_[^/]+\.py$|_test\.(py|go|rs)$"
+    r"|\.(test|spec)\.(js|jsx|ts|tsx|mjs|cjs)$"
+    r"|(Test|Tests)\.(java|kt|swift|cs)$|_spec\.rb$")
+CI_FILE = re.compile(
+    r"^\.github/workflows/[^/]+\.ya?ml$|^\.gitlab-ci\.yml$|^\.circleci/config\.ya?ml$"
+    r"|^azure-pipelines\.ya?ml$|^\.travis\.yml$|^Jenkinsfile$|^bitbucket-pipelines\.yml$")
+
+
+def check_trust(repo: Repo) -> GroupResult:
+    result = GroupResult("trust", "Trust signals", 10, 0)
+    if any(TEST_FILE.search(f) for f in repo.files):
+        result.points += 5
+    else:
+        result.findings.append(Finding(
+            "trust", "warn", "No automated tests found.",
+            fix="Add even a few tests for the core logic; reviewers read tests to judge code quality."))
+    if any(CI_FILE.search(f) for f in repo.files):
+        result.points += 5
+    else:
+        result.findings.append(Finding(
+            "trust", "warn", "No CI configuration found.",
+            fix="Add a GitHub Actions workflow that runs the tests on every push, plus its status badge in the README."))
+    return result
+
+
+# --------------------------------------------------------------------------- #
 # Orchestration and reporting
 # --------------------------------------------------------------------------- #
 
@@ -375,6 +406,7 @@ CHECKS: List[Callable[[Repo], GroupResult]] = [
     check_readme,
     check_secrets,
     check_hygiene,
+    check_trust,
 ]
 
 

@@ -222,6 +222,45 @@ class HygieneTests(RepoTestCase):
         self.assertIn("Not a git repository", result.findings[0].message)
 
 
+class TrustTests(RepoTestCase):
+    def test_no_tests_no_ci(self):
+        root = self.make_repo({"app.py": ""})
+        result = self.group(root, "trust")
+        self.assertEqual(result.points, 0)
+        self.assertEqual(len(result.findings), 2)
+
+    def test_test_file_conventions(self):
+        for path in ("tests/test_app.py", "pkg/app_test.go", "src/Button.test.tsx",
+                     "src/test/java/AppTest.java", "spec/user_spec.rb", "__tests__/a.js"):
+            with self.subTest(path=path):
+                self.assertRegex(path, audit.TEST_FILE)
+        for path in ("contest.py", "latest/notes.md", "src/testing_utils.py"):
+            with self.subTest(path=path):
+                self.assertNotRegex(path, audit.TEST_FILE)
+
+    def test_ci_detection(self):
+        root = self.make_repo({".github/workflows/ci.yml": "on: push", "tests/test_x.py": ""})
+        self.assertEqual(self.group(root, "trust").points, 10)
+
+
+class ScoringTests(RepoTestCase):
+    def test_groups_add_up_to_100(self):
+        root = self.make_repo({"README.md": "# x"})
+        self.assertEqual(sum(r.max_points for r in audit.run_audit(root)), 100)
+
+    def test_polished_repo_scores_100(self):
+        root = self.make_repo({
+            "README.md": GOOD_README, "LICENSE": "MIT", ".gitignore": "__pycache__/\n",
+            "weather/cli.py": "", "tests/test_cli.py": "", ".github/workflows/ci.yml": "on: push",
+        }, git=True)
+        results = audit.run_audit(root)
+        self.assertEqual(audit.total_score(results), 100, [f.message for r in results for f in r.findings])
+
+    def test_empty_folder_scores_f(self):
+        root = self.make_repo({"main.py": ""})
+        self.assertEqual(audit.grade(audit.total_score(audit.run_audit(root))), "F")
+
+
 class ReportTests(RepoTestCase):
     def test_report_and_exit_code(self):
         root = self.make_repo({"README.md": GOOD_README, "LICENSE": "MIT", ".gitignore": ""})
