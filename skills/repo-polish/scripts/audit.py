@@ -309,6 +309,64 @@ def check_secrets(repo: Repo) -> GroupResult:
 
 
 # --------------------------------------------------------------------------- #
+# Check group: hygiene (10 points, -3 per problem category)
+# --------------------------------------------------------------------------- #
+
+# (label, severity, matcher on the relative path, fix)
+JUNK_RULES = (
+    ("dependency directory (node_modules/)", "warn",
+     re.compile(r"(^|/)node_modules/"),
+     "`git rm -r --cached node_modules` and add `node_modules/` to .gitignore; the lockfile is enough."),
+    ("virtual environment", "warn",
+     re.compile(r"(^|/)(\.venv|venv|env)/(bin|lib|Lib|Scripts|pyvenv\.cfg)"),
+     "`git rm -r --cached <venv-dir>` and add it to .gitignore; ship a requirements file instead."),
+    ("Python bytecode", "warn",
+     re.compile(r"(^|/)__pycache__/|\.py[co]$"),
+     "`git rm -r --cached` the `__pycache__` dirs and add `__pycache__/` and `*.pyc` to .gitignore."),
+    ("OS metadata file", "warn",
+     re.compile(r"(^|/)(\.DS_Store|Thumbs\.db|desktop\.ini)$"),
+     "`git rm --cached` them and add `.DS_Store` / `Thumbs.db` to .gitignore."),
+    ("editor settings", "info",
+     re.compile(r"(^|/)(\.idea|\.vscode)/"),
+     "Fine if shared on purpose (e.g. recommended extensions); otherwise ignore them."),
+)
+LARGE_FILE_BYTES = 5 * 1024 * 1024
+HYGIENE_PENALTY = 3
+
+
+def check_hygiene(repo: Repo) -> GroupResult:
+    result = GroupResult("hygiene", "Hygiene", 10, 10)
+    if not repo.is_git:
+        result.findings.append(Finding(
+            "hygiene", "info", "Not a git repository, so only the working folder was checked.",
+            fix="Run `git init`; tracked-file checks become exact once the project is under git."))
+
+    for label, severity, matcher, fix in JUNK_RULES:
+        hits = [f for f in repo.files if matcher.search(f)]
+        if hits:
+            noun = "file" if len(hits) == 1 else "files"
+            result.findings.append(Finding("hygiene", severity, f"{len(hits)} {noun} from {label} would be published "
+                                           f"(e.g. `{hits[0]}`).", fix=fix))
+
+    large = []
+    for rel in repo.files:
+        try:
+            size = (repo.root / rel).stat().st_size
+        except OSError:
+            continue
+        if size > LARGE_FILE_BYTES:
+            large.append((rel, size))
+    for rel, size in large:
+        result.findings.append(Finding("hygiene", "warn", f"Large file ({size / 1048576:.1f} MB).", path=rel,
+                                       fix="Move it to Git LFS or a release asset, or link to it; big blobs "
+                                           "bloat every clone forever."))
+
+    problems = sum(1 for f in result.findings if f.severity == "warn")
+    result.points = max(0, result.points - HYGIENE_PENALTY * problems)
+    return result
+
+
+# --------------------------------------------------------------------------- #
 # Orchestration and reporting
 # --------------------------------------------------------------------------- #
 
@@ -316,6 +374,7 @@ CHECKS: List[Callable[[Repo], GroupResult]] = [
     check_essentials,
     check_readme,
     check_secrets,
+    check_hygiene,
 ]
 
 

@@ -178,6 +178,50 @@ class SecretsTests(RepoTestCase):
         self.assertEqual(self.group(root, "secrets").findings, [])
 
 
+class HygieneTests(RepoTestCase):
+    def test_clean_git_repo_keeps_full_points(self):
+        root = self.make_repo({"app.py": "", ".gitignore": "__pycache__/\n"}, git=True)
+        result = self.group(root, "hygiene")
+        self.assertEqual(result.points, 10)
+        self.assertEqual(result.findings, [])
+
+    def test_tracked_junk_is_grouped_per_category(self):
+        root = self.make_repo({
+            "node_modules/a/index.js": "", "node_modules/b/index.js": "",
+            "pkg/__pycache__/mod.cpython-312.pyc": b"\x00",
+            ".DS_Store": b"\x00",
+        }, git=True)
+        result = self.group(root, "hygiene")
+        warns = [f for f in result.findings if f.severity == "warn"]
+        self.assertEqual(len(warns), 3)
+        self.assertIn("2 files from dependency directory", warns[0].message)
+        self.assertEqual(result.points, 1)
+
+    def test_editor_settings_are_info_only(self):
+        root = self.make_repo({".vscode/settings.json": "{}"}, git=True)
+        result = self.group(root, "hygiene")
+        self.assertEqual(result.points, 10)
+        self.assertEqual([f.severity for f in result.findings], ["info"])
+
+    def test_large_file_is_flagged(self):
+        root = self.make_repo({"data.csv": "x"}, git=True)
+        with open(root / "data.csv", "wb") as fh:
+            fh.truncate(audit.LARGE_FILE_BYTES + 1)
+        result = self.group(root, "hygiene")
+        self.assertEqual([f.path for f in result.findings], ["data.csv"])
+
+    def test_penalty_floors_at_zero(self):
+        root = self.make_repo({"node_modules/x.js": "", "a.pyc": b"\x00", ".DS_Store": b"\x00",
+                               "venv/pyvenv.cfg": "home = /usr"}, git=True)
+        self.assertEqual(self.group(root, "hygiene").points, 0)
+
+    def test_non_git_folder_gets_info_note(self):
+        root = self.make_repo({"app.py": ""})
+        result = self.group(root, "hygiene")
+        self.assertEqual(result.points, 10)
+        self.assertIn("Not a git repository", result.findings[0].message)
+
+
 class ReportTests(RepoTestCase):
     def test_report_and_exit_code(self):
         root = self.make_repo({"README.md": GOOD_README, "LICENSE": "MIT", ".gitignore": ""})
