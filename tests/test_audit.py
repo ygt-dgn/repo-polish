@@ -125,6 +125,59 @@ class FileSetTests(RepoTestCase):
         self.assertEqual(repo.files, ["app.py"])
 
 
+# Fake credentials are assembled at runtime so this file never contains a
+# literal match; otherwise auditing this repository would flag its own tests.
+FAKE_AWS = "AKIA" + "Q7RZ" * 4
+FAKE_GITHUB = "ghp_" + "a1B2" * 9
+FAKE_ANTHROPIC = "sk-" + "ant-api03-" + "Zq9" * 10
+FAKE_OPENAI = "sk-" + "proj-" + "Ab3D" * 6
+FAKE_PRIVATE_KEY = "-----BEGIN " + "RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----\n"
+
+
+class SecretsTests(RepoTestCase):
+    def test_clean_repo_keeps_full_points(self):
+        root = self.make_repo({"app.py": "import os\nKEY = os.environ['API_KEY']\n"})
+        result = self.group(root, "secrets")
+        self.assertEqual(result.points, 25)
+        self.assertEqual(result.findings, [])
+
+    def test_each_provider_is_detected_with_location(self):
+        root = self.make_repo({"config.py": f"AWS = '{FAKE_AWS}'\nGH = '{FAKE_GITHUB}'\n",
+                               "keys/id_rsa": FAKE_PRIVATE_KEY})
+        result = self.group(root, "secrets")
+        self.assertEqual(result.points, 0)
+        paths = sorted(f.path for f in result.findings)
+        self.assertEqual(paths, ["config.py:1", "config.py:2", "keys/id_rsa:1"])
+        self.assertTrue(all(f.severity == "critical" for f in result.findings))
+
+    def test_anthropic_key_is_not_double_reported_as_openai(self):
+        hits = audit.scan_text(f"a = '{FAKE_ANTHROPIC}'\nb = '{FAKE_OPENAI}'")
+        self.assertEqual([kind for _, kind, _ in hits], ["Anthropic API key", "OpenAI API key"])
+
+    def test_secret_values_are_masked_in_report(self):
+        root = self.make_repo({"settings.py": f"TOKEN = '{FAKE_GITHUB}'\n"})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = audit.main([str(root)])
+        self.assertEqual(code, 1, "critical findings must fail the exit code")
+        self.assertNotIn(FAKE_GITHUB, out.getvalue())
+        self.assertIn("`ghp_…`", out.getvalue())
+
+    def test_placeholders_and_ignore_marker_are_skipped(self):
+        text = ("AWS = 'AKIAIOSFODNN7EXAMPLE'\n"
+                f"KEY = '{FAKE_AWS}'  # repo-polish: ignore\n")
+        self.assertEqual(audit.scan_text(text), [])
+
+    def test_env_files_flagged_but_templates_allowed(self):
+        root = self.make_repo({".env": "DB=x", "api/.env.production": "X=1", ".env.example": "DB="})
+        flagged = sorted(f.path for f in self.group(root, "secrets").findings)
+        self.assertEqual(flagged, [".env", "api/.env.production"])
+
+    def test_binary_files_are_skipped(self):
+        root = self.make_repo({"blob.bin": b"\x00\x01" + FAKE_AWS.encode()})
+        self.assertEqual(self.group(root, "secrets").findings, [])
+
+
 class ReportTests(RepoTestCase):
     def test_report_and_exit_code(self):
         root = self.make_repo({"README.md": GOOD_README, "LICENSE": "MIT", ".gitignore": ""})

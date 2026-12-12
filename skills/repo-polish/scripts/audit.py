@@ -233,12 +233,89 @@ def check_readme(repo: Repo) -> GroupResult:
 
 
 # --------------------------------------------------------------------------- #
+# Check group: secrets (25 points, all-or-nothing)
+# --------------------------------------------------------------------------- #
+
+# Order matters: more specific patterns first (Anthropic keys also start with "sk-").
+SECRET_PATTERNS = (
+    ("Anthropic API key", re.compile(r"\bsk-ant-[A-Za-z0-9_\-]{20,}")),
+    ("OpenAI API key", re.compile(r"\bsk-(?!ant-)(?:proj-)?(?=[A-Za-z_\-]*\d)[A-Za-z0-9_\-]{20,}")),
+    ("AWS access key ID", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("GitHub token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b")),
+    ("Slack token", re.compile(r"\bxox[abprs]-[A-Za-z0-9\-]{10,}")),
+    ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b")),
+    ("Stripe live secret key", re.compile(r"\b[sr]k_live_[0-9A-Za-z]{24,}")),
+    ("Private key", re.compile(r"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY(?: BLOCK)?-----")),
+)
+PLACEHOLDER = re.compile(r"example|xxxx|your[_\-]|placeholder|dummy|redacted|\.\.\.", re.I)
+IGNORE_MARKER = "repo-polish: ignore"
+ENV_FILE = re.compile(r"(^|/)\.env(\.[^/]+)?$")
+ENV_TEMPLATE = re.compile(r"\.(example|sample|template|dist|defaults)$", re.I)
+MAX_SECRET_FINDINGS = 50
+
+SECRET_FIX = ("Treat the key as compromised: revoke/rotate it with the provider now, load it from an "
+              "environment variable instead, and purge it from git history (deleting it in a new "
+              "commit leaves it in the history).")
+
+
+def mask(value: str) -> str:
+    """Never echo a secret: keep a 4-character prefix for recognition."""
+    if value.startswith("-----BEGIN"):
+        return "-----BEGIN … PRIVATE KEY-----"
+    return value[:4] + "…"
+
+
+def scan_text(text: str) -> List[tuple]:
+    """Return (line_number, kind, masked_value) for every secret-looking match in `text`."""
+    hits = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if IGNORE_MARKER in line:
+            continue
+        taken = []  # character spans already claimed by a more specific pattern
+        for kind, pattern in SECRET_PATTERNS:
+            for match in pattern.finditer(line):
+                span = match.span()
+                if any(s < span[1] and span[0] < e for s, e in taken):
+                    continue
+                if kind != "Private key" and PLACEHOLDER.search(match.group(0)):
+                    continue
+                taken.append(span)
+                hits.append((number, kind, mask(match.group(0))))
+    return hits
+
+
+def check_secrets(repo: Repo) -> GroupResult:
+    result = GroupResult("secrets", "Secrets", 25, 25)
+    for rel in repo.files:
+        if ENV_FILE.search(rel) and not ENV_TEMPLATE.search(rel):
+            result.findings.append(Finding(
+                "secrets", "critical", "Environment file would be published.", path=rel,
+                fix="`git rm --cached` it, add `.env*` to .gitignore, commit a `.env.example` with "
+                    "dummy values instead, and rotate any real values it contained."))
+            continue
+        text = repo.read_text(rel)
+        if text is None:
+            continue
+        for number, kind, masked in scan_text(text):
+            result.findings.append(Finding("secrets", "critical", f"{kind} found (`{masked}`).",
+                                           path=f"{rel}:{number}", fix=SECRET_FIX))
+    if len(result.findings) > MAX_SECRET_FINDINGS:
+        extra = len(result.findings) - MAX_SECRET_FINDINGS
+        result.findings = result.findings[:MAX_SECRET_FINDINGS]
+        result.findings.append(Finding("secrets", "critical", f"…and {extra} more secret findings not shown."))
+    if result.findings:
+        result.points = 0
+    return result
+
+
+# --------------------------------------------------------------------------- #
 # Orchestration and reporting
 # --------------------------------------------------------------------------- #
 
 CHECKS: List[Callable[[Repo], GroupResult]] = [
     check_essentials,
     check_readme,
+    check_secrets,
 ]
 
 
