@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Without a working git (not a repo, or git missing/blocked), the audit now honors the root `.gitignore`: ignored files such as a local `.env` are no longer reported as leaked secrets, and dependency folders like `node_modules/` that `.gitignore` doesn't cover are reported instead of silently skipped. Found by the benchmark, whose sandbox blocks git.
+
 ### Changed
 - CI now tests Python 3.10–3.14. Python 3.9 is end-of-life and no longer available on GitHub's Ubuntu runners, so the minimum supported version is now 3.10.
 - CI uses `actions/checkout@v7` and `actions/setup-python@v7`, replacing the deprecated Node 20 based releases.

@@ -14,6 +14,7 @@ Standard library only; Python 3.10+.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import re
 import subprocess
 import sys
@@ -23,9 +24,11 @@ from typing import Callable, List, Optional
 
 SEVERITIES = ("critical", "warn", "info")
 
-# Directories never descended into when the target is not a git repository.
-WALK_SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "env", "__pycache__",
-                  ".tox", ".mypy_cache", ".pytest_cache", "dist", "build", "target"}
+# Without git, these directories are never descended into. If .gitignore doesn't
+# cover them they would be published, so the hygiene check reports them.
+HEAVY_DIRS = {"node_modules", ".venv", "venv", "env", "__pycache__",
+              ".tox", ".mypy_cache", ".pytest_cache", "dist", "build", "target"}
+BUILD_OUTPUT_DIRS = {"dist", "build", "target"}  # sometimes committed on purpose
 
 
 # --------------------------------------------------------------------------- #
@@ -56,7 +59,14 @@ class Repo:
     def __init__(self, root: Path):
         self.root = root.resolve()
         self.is_git = _is_git_repo(self.root)
-        self.files = sorted(_git_files(self.root) if self.is_git else _walk_files(self.root))
+        # A .git folder exists but the git binary can't run (missing, or blocked by a sandbox).
+        self.git_unavailable = not self.is_git and (self.root / ".git").exists()
+        self.skipped_dirs: List[str] = []  # heavy dirs not covered by .gitignore (fallback mode only)
+        if self.is_git:
+            self.files = sorted(_git_files(self.root))
+        else:
+            files, self.skipped_dirs = _walk_files(self.root, GitIgnore.from_root(self.root))
+            self.files = sorted(files)
         self._lower = {f.lower(): f for f in self.files}
 
     def root_file(self, *names: str) -> Optional[str]:
@@ -102,20 +112,71 @@ def _git_files(root: Path) -> List[str]:
     return [n for n in names if (root / n).is_file()]
 
 
-def _walk_files(root: Path) -> List[str]:
-    files = []
+class GitIgnore:
+    """The common subset of .gitignore rules, for folders where git itself can't run.
+
+    Supports comments, blank lines, `!` negation (last match wins), trailing `/`
+    (directories only), patterns containing `/` (anchored to the root), and `**`.
+    Only the root .gitignore is read.
+    """
+
+    def __init__(self, lines: List[str]):
+        self.rules = []  # (negate, dir_only, anchored, pattern)
+        for raw in lines:
+            line = raw.rstrip()
+            if not line or line.startswith("#"):
+                continue
+            negate = line.startswith("!")
+            line = line[1:] if negate else line
+            if line.startswith("\\"):
+                line = line[1:]
+            dir_only = line.endswith("/")
+            line = line.rstrip("/")
+            if line.startswith("**/"):
+                line = line[3:]  # "**/x" behaves like a bare "x"
+            anchored = "/" in line
+            line = line.lstrip("/")
+            if line:
+                self.rules.append((negate, dir_only, anchored, line))
+
+    @classmethod
+    def from_root(cls, root: Path) -> "GitIgnore":
+        try:
+            return cls((root / ".gitignore").read_text(encoding="utf-8", errors="replace").splitlines())
+        except OSError:
+            return cls([])
+
+    def ignored(self, rel: str, is_dir: bool) -> bool:
+        result = False
+        for negate, dir_only, anchored, pattern in self.rules:
+            if dir_only and not is_dir:
+                continue
+            target = rel if anchored else rel.rsplit("/", 1)[-1]
+            if fnmatch.fnmatchcase(target, pattern):
+                result = not negate
+        return result
+
+
+def _walk_files(root: Path, ignore: GitIgnore) -> tuple:
+    """Return (files, skipped_heavy_dirs), honouring the root .gitignore."""
+    files, skipped = [], []
     stack = [root]
     while stack:
         current = stack.pop()
         for entry in current.iterdir():
             if entry.is_symlink():
                 continue
+            rel = entry.relative_to(root).as_posix()
             if entry.is_dir():
-                if entry.name not in WALK_SKIP_DIRS:
+                if entry.name == ".git" or ignore.ignored(rel, is_dir=True):
+                    continue
+                if entry.name in HEAVY_DIRS:
+                    skipped.append(rel)
+                else:
                     stack.append(entry)
-            elif entry.is_file():
-                files.append(entry.relative_to(root).as_posix())
-    return files
+            elif entry.is_file() and not ignore.ignored(rel, is_dir=False):
+                files.append(rel)
+    return files, sorted(skipped)
 
 
 # --------------------------------------------------------------------------- #
@@ -336,10 +397,22 @@ HYGIENE_PENALTY = 3
 
 def check_hygiene(repo: Repo) -> GroupResult:
     result = GroupResult("hygiene", "Hygiene", 10, 10)
-    if not repo.is_git:
+    if repo.git_unavailable:
+        result.findings.append(Finding(
+            "hygiene", "info", "git isn't available here, so the folder was checked against the root "
+            ".gitignore instead of git's list of tracked files.",
+            fix="Re-run where `git` works for exact results; files that are tracked despite .gitignore "
+                "can only be seen by git."))
+    elif not repo.is_git:
         result.findings.append(Finding(
             "hygiene", "info", "Not a git repository, so only the working folder was checked.",
             fix="Run `git init`; tracked-file checks become exact once the project is under git."))
+    for rel in repo.skipped_dirs:
+        name = rel.rsplit("/", 1)[-1]
+        severity = "info" if name in BUILD_OUTPUT_DIRS else "warn"
+        result.findings.append(Finding(
+            "hygiene", severity, f"`{rel}/` is not covered by .gitignore, so it would be published.",
+            fix=f"Add `{name}/` to .gitignore (and `git rm -r --cached {rel}` if it is already tracked)."))
 
     for label, severity, matcher, fix in JUNK_RULES:
         hits = [f for f in repo.files if matcher.search(f)]

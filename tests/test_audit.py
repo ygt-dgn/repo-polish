@@ -261,6 +261,66 @@ class ScoringTests(RepoTestCase):
         self.assertEqual(audit.grade(audit.total_score(audit.run_audit(root))), "F")
 
 
+class GitIgnoreTests(unittest.TestCase):
+    """Fallback .gitignore matching, used when git itself can't run."""
+
+    def matcher(self, text: str) -> "audit.GitIgnore":
+        return audit.GitIgnore(text.splitlines())
+
+    def test_basename_glob_matches_at_any_depth(self):
+        ig = self.matcher("*.log\n.env\n")
+        self.assertTrue(ig.ignored("debug.log", is_dir=False))
+        self.assertTrue(ig.ignored("api/server/.env", is_dir=False))
+        self.assertFalse(ig.ignored("src/app.py", is_dir=False))
+
+    def test_comments_blanks_and_negation(self):
+        ig = self.matcher("# secrets\n\n.env*\n!.env.example\n")
+        self.assertTrue(ig.ignored(".env.local", is_dir=False))
+        self.assertFalse(ig.ignored(".env.example", is_dir=False))
+
+    def test_dir_only_and_anchored_patterns(self):
+        ig = self.matcher("build/\n/docs/private\n**/cache\n")
+        self.assertTrue(ig.ignored("build", is_dir=True))
+        self.assertFalse(ig.ignored("build", is_dir=False))
+        self.assertTrue(ig.ignored("docs/private", is_dir=True))
+        self.assertFalse(ig.ignored("src/docs/private", is_dir=True))
+        self.assertTrue(ig.ignored("a/b/cache", is_dir=True))
+
+
+class NonGitFallbackTests(RepoTestCase):
+    """Folders where git is missing or not initialised must still respect .gitignore."""
+
+    def test_ignored_env_is_not_a_secret_finding(self):
+        root = self.make_repo({".gitignore": ".env\n", ".env": f"AWS={FAKE_AWS}\n", "app.py": ""})
+        self.assertEqual(self.group(root, "secrets").findings, [])
+
+    def test_ignored_files_are_not_listed(self):
+        root = self.make_repo({".gitignore": "*.log\nsecret/\n", "x.log": "", "secret/k.txt": "", "app.py": ""})
+        self.assertEqual(audit.Repo(root).files, [".gitignore", "app.py"])
+
+    def test_unignored_node_modules_is_a_hygiene_warning(self):
+        root = self.make_repo({"node_modules/chalk/index.js": "", "app.js": ""})
+        repo = audit.Repo(root)
+        self.assertEqual(repo.skipped_dirs, ["node_modules"])
+        warns = [f for f in self.group(root, "hygiene").findings if f.severity == "warn"]
+        self.assertEqual(len(warns), 1)
+        self.assertIn("node_modules/", warns[0].message)
+
+    def test_ignored_node_modules_is_fine(self):
+        root = self.make_repo({".gitignore": "node_modules/\n", "node_modules/chalk/index.js": "", "app.js": ""})
+        self.assertEqual(audit.Repo(root).skipped_dirs, [])
+        self.assertEqual(self.group(root, "hygiene").points, 10)
+
+    def test_git_folder_without_working_git_says_so(self):
+        root = self.make_repo({".git/HEAD": "ref: refs/heads/main\n", "app.py": ""})
+        with unittest.mock.patch.object(audit, "_is_git_repo", return_value=False):
+            repo = audit.Repo(root)
+            result = audit.check_hygiene(repo)
+        self.assertTrue(repo.git_unavailable)
+        self.assertNotIn(".git/HEAD", repo.files)
+        self.assertIn("git isn't available", result.findings[0].message)
+
+
 class ReportTests(RepoTestCase):
     def test_report_and_exit_code(self):
         root = self.make_repo({"README.md": GOOD_README, "LICENSE": "MIT", ".gitignore": ""})
