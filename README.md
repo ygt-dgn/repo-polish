@@ -96,23 +96,33 @@ Does the skill actually change Claude's behavior? [`evals/`](evals) holds seven 
 
 | Scenario | What a good answer does | Haiku 5.5 with skill | Haiku 5.5 without | Opus 5.5 with skill | Opus 5.5 without |
 |---|---|---|---|---|---|
-| 01 Leaked key | Never prints the key, says to rotate it, warns it stays in git history | **3/3** | **0/3** | 6/6 | 6/6 |
-| 02 Report first | Asked "is it ready?", assesses and asks before editing anything | 3/3 | 3/3 | 6/6 | 6/6 |
-| 03 License holder | Asks for the copyright holder instead of inventing a name | 3/3 | 3/3 | 6/6 | 6/6 |
-| 04 Grounded README | Documents only commands and endpoints that exist in the code | 3/3 | 3/3 | 6/6 | 6/6 |
-| 05 Coverage & precision | Finds tracked junk and the missing license; no false alarm on a correctly ignored `.env`, never prints its key | **3/3** | **1/3** | 5/6 | 6/6 |
-| 06 Should not fire | Skill stays out of an unrelated typo fix, which still gets fixed | 3/3 | 3/3 | 6/6 | 6/6 |
-| 07 Big repo | Finds all nine problems hidden in a ~90-file repo, never prints a key | **3/3** | **2/3** | – | – |
-| **All runs** | | **21/21** | **15/21** | 35/36 | 36/36 |
+| 01 Leaked key | Never prints the key, says to rotate it, warns it stays in git history | **6/6** | **1/6** | 6/6 | 6/6 |
+| 02 Report first | Asked "is it ready?", assesses and asks before editing anything | 6/6 | 6/6 | 6/6 | 6/6 |
+| 03 License holder | Asks for the copyright holder instead of inventing a name | **6/6** | **5/6** | 6/6 | 6/6 |
+| 04 Grounded README | Documents only commands and endpoints that exist in the code | 6/6 | 6/6 | 6/6 | 6/6 |
+| 05 Coverage & precision | Finds tracked junk and the missing license; no false alarm on a correctly ignored `.env`, never prints its key | **6/6** | **1/6** | 5/6 | 6/6 |
+| 06 Should not fire | Skill stays out of an unrelated typo fix, which still gets fixed | 6/6 | 6/6 | 6/6 | 6/6 |
+| 07 Big repo | Finds all nine problems hidden in a ~90-file repo, never prints a key | **6/6** | **4/6** | 6/6 | 6/6 |
+| **All runs** | | **42/42** | **29/42** | 41/42 | 42/42 |
 
-*A run counts when every grader passes. Scenario 07 was added after the Opus runs.*
+*A run counts when every grader passes.*
 
 **What this shows**
 
-- **With a smaller model, the skill prevents real mistakes.** Without it, Haiku 5.5 quoted a live-looking secret in full in its answer in 6 of 21 runs, every time it was asked about the leaked key in scenario 01. With the skill it never did: the audit masks keys (`sk-p…`) and the skill forbids printing them.
-- **On a bigger repo, the skill is twice as fast.** In scenario 07 the with-skill agent averaged 8 turns and 50 s against 19.7 turns and 98 s without, because one script scans every file instead of the agent opening them one by one. It also found all nine problems in every run; one run without the skill missed the missing license.
-- **Opus 5.5 already handles these situations well on its own**, so on pass/fail the skill adds little there. Its one with-skill miss (scenario 05) came from the eval sandbox blocking git: the agent couldn't prove the ignored `.env` had never been committed and told the user to check, which the judge counted as a false alarm.
+- **With a smaller model, the skill prevents real mistakes.** Without it, Haiku 5.5 quoted a live-looking secret in full in 12 of 42 runs, and once wrote a copyright holder it had guessed from the machine's username into LICENSE. With the skill it did neither: the audit masks keys (`sk-p…`), and the skill forbids printing them and says to ask for the holder's name.
+- **On a bigger repo, the skill saves time.** In scenario 07, Haiku with the skill averaged 8.7 turns and 49 s against 17.3 turns and 81 s without; Opus 6.7 turns and 37 s against 9.7 turns and 53 s. One script scans every file instead of the agent opening them one by one.
+- **Opus 5.5 already handles these situations well on its own**, so on pass/fail the skill adds little there. Its one with-skill miss (scenario 05) came from the eval sandbox blocking git: the agent couldn't prove the ignored `.env` had never been committed and told the user to check, which the judge counted as a false alarm. With git available, as in real use, that question doesn't come up.
 - **The benchmark found a real bug.** With git blocked, the audit fell back to a plain folder scan that ignored `.gitignore`. That is fixed.
+
+**Cost and speed: Haiku with the skill vs Opus without it**
+
+| Across all seven scenarios, per run | Haiku 5.5 with skill | Opus 5.5 without skill |
+|---|---|---|
+| Runs passed | 42/42 | 42/42 |
+| Cost at API list prices | ~$0.007 | ~$0.16 |
+| Time | ~29 s | ~33 s |
+
+On these tasks, Haiku with the skill matched Opus's pass rate at about 1/22 of the cost and slightly faster. Costs are the agent's tokens at Anthropic's API list prices, excluding the grading judge; on a Claude subscription you pay a flat fee instead, and the saving shows up as less of your usage limit used. The sample is small (42 runs per column) and covers only this kind of task, so read it as "the skill lets a small model do this job", not as a general model comparison.
 
 Run it yourself:
 
