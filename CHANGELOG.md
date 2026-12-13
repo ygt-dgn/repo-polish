@@ -7,7 +7,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- `evals/`: six with/without-skill benchmark scenarios for `claude plugin eval` (leaked key, report before editing, license holder, grounded README, coverage and precision, should-not-fire), with results in the README.
+- `evals/`: seven with/without-skill benchmark scenarios for `claude plugin eval` (leaked key, report before editing, license holder, grounded README, coverage and precision, should-not-fire, big repo), with Haiku 5.5 and Opus 5.5 results in the README.
 
 ### Fixed
 - Without a working git (not a repo, or git missing/blocked), the audit now honors the root `.gitignore`: ignored files such as a local `.env` are no longer reported as leaked secrets, and dependency folders like `node_modules/` that `.gitignore` doesn't cover are reported instead of silently skipped. Found by the benchmark, whose sandbox blocks git.
