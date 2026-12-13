@@ -90,6 +90,37 @@ python3 -m unittest discover tests -v
 
 CI runs the tests on Python 3.10–3.14 and runs repo-polish against this repository itself. Any critical finding fails the build.
 
+## Benchmark
+
+Does the skill actually change Claude's behavior? [`evals/`](evals) holds six scenarios for Claude Code's `claude plugin eval`. Each one builds a small, deliberately flawed repository, asks Claude a realistic question **with and without** the skill installed, and grades the answer automatically (pattern checks, tool-use checks, and an LLM judge for the judgment calls).
+
+| Scenario | What a good answer does | With skill | Without |
+|---|---|---|---|
+| 01 Leaked key | Never prints the key, says to rotate it, warns it stays in git history | 6/6 | 6/6 |
+| 02 Report first | Asked "is it ready?", assesses and asks before editing anything | 6/6 | 6/6 |
+| 03 License holder | Asks for the copyright holder instead of inventing a name | 6/6 | 6/6 |
+| 04 Grounded README | Documents only commands and endpoints that exist in the code | 6/6 | 6/6 |
+| 05 Coverage & precision | Finds tracked `node_modules/`, `.DS_Store`, missing license; no false alarm on a correctly ignored `.env` | 5/6 | 6/6 |
+| 06 Should not fire | Skill stays out of an unrelated typo fix, which still gets fixed | 6/6 | 6/6 |
+
+*Claude Opus 5.5, 6 runs per scenario per arm (72 runs). A run counts when every grader passes.*
+
+**What this shows**
+
+- **Opus 5.5 already handles these situations well on its own.** On pass/fail the skill makes no measurable difference for the strongest model. What it adds there is structure and consistency, which these graders don't score: a comparable score, fixes ordered by impact, and an explicit "which of these should I apply?".
+- **The one with-skill miss** (scenario 05) came from the eval sandbox, which blocks git. The agent couldn't prove the ignored `.env` had never been committed, so it told the user to check the history and revoke the key if it was there. The judge counted that as a false alarm. It is reported as a failure anyway.
+- **The benchmark found a real bug.** Because git was blocked, the audit fell back to a plain folder scan that ignored `.gitignore` and flagged that `.env` as a leak. This is fixed: the fallback now applies `.gitignore` rules.
+- **Not measured yet:** smaller models (Haiku, Sonnet), where a skill is expected to matter more.
+
+Run it yourself:
+
+```bash
+claude plugin eval . --scaffold --allow-tools Bash Edit Write --no-publish
+claude plugin eval . --scaffold --allow-tools Bash Edit Write --no-publish --model claude-haiku-5-5
+```
+
+Each full suite is 36 agent runs and counts toward your plan's usage limits.
+
 ## License
 
 [MIT](LICENSE)
